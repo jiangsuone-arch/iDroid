@@ -772,6 +772,23 @@ int main() {
     static_assert(classify("/usr/libexec/backboardd") == Role::UI);
     static_assert(idroid::duo_qos::nice(classify("/usr/libexec/trustd"), -8) == 19);
     static_assert(idroid::duo_qos::nice(classify("/usr/libexec/identityservicesd"), 0) == 19);
+    static_assert(classify("/System/Library/PrivateFrameworks/IDS.framework/identityservicesd.app/identityservicesd") == Role::Cloud);
+    static_assert(idroid::duo_qos::nice(classify("/System/Library/PrivateFrameworks/IDS.framework/identityservicesd.app/identityservicesd"), 0) == 19);
+    static_assert(classify("/System/Library/PrivateFrameworks/IMCore.framework/imagent.app/imagent") == Role::Background);
+    static_assert(idroid::duo_qos::nice(classify("/System/Library/PrivateFrameworks/IMCore.framework/imagent.app/imagent"), 0) == 15);
+    static_assert(classify("/System/Library/PrivateFrameworks/IMTransferServices.framework/IMTransferAgent.app/IMTransferAgent") == Role::Background);
+    static_assert(idroid::duo_qos::nice(classify("/System/Library/PrivateFrameworks/IMTransferServices.framework/IMTransferAgent.app/IMTransferAgent"), -5) == 15);
+    static_assert(classify("/System/Library/PrivateFrameworks/IDS.framework/IDSCredentialsAgent.app/IDSCredentialsAgent") == Role::Background);
+    static_assert(classify("/System/Library/CoreServices/SpringBoard.app/SpringBoard") == Role::UI);
+    static_assert(classify("/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer") == Role::UI);
+    static_assert(classify("/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.Networking.xpc/com.apple.WebKit.Networking") == Role::UI);
+    static_assert(classify("/usr/libexec/frontboardd") == Role::UI);
+    static_assert(classify("/usr/libexec/runningboardd") == Role::UI);
+    static_assert(classify("/usr/libexec/hidd") == Role::UI);
+    static_assert(classify("/usr/libexec/audiomxd") == Role::UI);
+    static_assert(classify("/System/Applications/Photos.app/Photos") == Role::UI);
+    static_assert(classify("/var/containers/Bundle/Application/UUID/Demo.app/Demo") == Role::UI);
+    static_assert(classify("/Applications/A.app/XPCServices/Helper.xpc/Helper") == Role::Background);
     static_assert(idroid::duo_qos::nice(Role::UI, 10) == 0);
     static_assert(idroid::duo_qos::nice(Role::Background, -8) == 15);
 
