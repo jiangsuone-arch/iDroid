@@ -1605,10 +1605,6 @@ public final class SettingsActivity extends Activity {
         if (current == Device.DUO) {
             android.content.SharedPreferences prefs = DuoDisplay.prefs(this);
             LinearLayout scale = group(null);
-            ui.switchRow(scale, getString(R.string.duo_native_fold),
-                    getString(R.string.duo_native_fold_detail),
-                    prefs.getBoolean(DuoDisplay.NATIVE_FOLD, false),
-                    (button, checked) -> prefs.edit().putBoolean(DuoDisplay.NATIVE_FOLD, checked).apply());
             ui.switchRow(scale, getString(R.string.duo_direct),
                     getString(R.string.duo_direct_detail),
                     prefs.getBoolean(DuoDisplay.DIRECT, false),

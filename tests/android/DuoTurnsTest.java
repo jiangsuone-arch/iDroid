@@ -9,12 +9,12 @@ public final class DuoTurnsTest {
         for (String flag : new String[]{"--panel", "--panel2", "--phone-display"})
             if (DuoTurns.bootScale(true, false, java.util.Arrays.asList(flag, "900x1200")))
                 throw new AssertionError(flag);
-        if (!"1672x2364".equals(DuoTurns.mode(true, true))
-                || !"1168x1712".equals(DuoTurns.mode(false, true))
-                || !"2007x2853".equals(DuoTurns.mode(true, false))
-                || !"1398x2034".equals(DuoTurns.mode(false, false))
-                || DuoTurns.panel(true, true) != DuoTurns.panel(true, true))
-            throw new AssertionError("fold geometry or rollback");
+        if (!"2007x2853".equals(DuoTurns.mode(true))
+                || !"1398x2034".equals(DuoTurns.mode(false))
+                || DuoTurns.panel(true) != DuoTurns.panel(true)
+                || DuoTurns.panel(false) != DuoTurns.panel(false)
+                || DuoTurns.panel(true) == DuoTurns.panel(false))
+            throw new AssertionError("Duo panel geometry");
         // Unfolded and folded screens: shorter side in pixels, pixels an inch (the panel's own,
         // as Android reports xdpi), the device's own density.
         if (!DuoTurns.unfoldedScreen(1672, 381.9f, 440)) throw new AssertionError("Xiaomi 18 Fold, unfolded");

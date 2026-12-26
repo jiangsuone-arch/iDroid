@@ -25,15 +25,13 @@ final class DuoTurns {
 
     // Stable array identities let PanelView distinguish a fold from another layout.
     private static final int[] OUTER = {1398, 2034}, INNER = {2007, 2853};
-    private static final int[] FOLD_OUTER = {1168, 1712}, FOLD_INNER = {1672, 2364};
 
-    static int[] panel(boolean unfolded, boolean nativeFold) {
-        if (nativeFold) return unfolded ? FOLD_INNER : FOLD_OUTER;
+    static int[] panel(boolean unfolded) {
         return unfolded ? INNER : OUTER;
     }
 
-    static String mode(boolean unfolded, boolean nativeFold) {
-        int[] p = panel(unfolded, nativeFold);
+    static String mode(boolean unfolded) {
+        int[] p = panel(unfolded);
         return p[0] + "x" + p[1];
     }
 

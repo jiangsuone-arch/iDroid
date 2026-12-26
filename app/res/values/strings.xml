@@ -443,8 +443,6 @@
     <string name="settings_priv_status_shizuku_root">Active (Shizuku Root)</string>
     <string name="settings_priv_status_shizuku_adb">Active (Shizuku ADB)</string>
     <string name="settings_priv_status_waiting">%1$s · Tap to connect or change mode</string>
-    <string name="duo_native_fold">Native Fold resolution</string>
-    <string name="duo_native_fold_detail">Render at Xiaomi 18 Fold resolution (1672 × 2364 inside, 1168 × 1712 outside). Home Screen layout may change. Turn off to restore the original Duo sizes.</string>
     <string name="duo_direct">Direct GPU display on inner screen</string>
     <string name="duo_direct_detail">Experimental. Send matching inner frames directly to Android. Turn off if the screen flickers or stays blank.</string>
 </resources>

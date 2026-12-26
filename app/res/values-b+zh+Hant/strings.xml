@@ -438,8 +438,6 @@
     <string name="settings_right_edge_home">右緣返回手勢回到主畫面</string>
     <string name="settings_right_edge_home_off">右緣滑動會排除於 Android 返回之外，並轉傳給 iOS</string>
     <string name="settings_right_edge_home_on">從 Android 右緣向內滑動會按下 iOS 主畫面，而非傳送給 iOS</string>
-    <string name="duo_native_fold">摺疊螢幕原生解析度</string>
-    <string name="duo_native_fold_detail">使用小米 18 Fold 的內螢幕（1672 × 2364）和外螢幕（1168 × 1712）解析度。主畫面佈局可能改變，關閉後還原 Duo 原始尺寸。</string>
     <string name="duo_direct">內螢幕 GPU 直接顯示</string>
     <string name="duo_direct_detail">實驗功能。將尺寸相符的內螢幕畫面直接交給 Android 顯示。若出現閃爍或黑畫面，請關閉此選項。</string>
 </resources>

@@ -11,16 +11,14 @@ import android.view.Display;
  * 1398 x 2034, and the inner one it unfolds to, 2007 x 2853, both at 460 pixels an inch and @3x.
  * iOS has both from boot on (fwprep's identity) and moves to the one the hinge says
  * (MainActivity tells it the foldable's hinge and screen in use, DuoHinge), as the Duo does.
- * By default each keeps the Duo's own size: SpringBoard knows the Duo's screens by their sizes in points
+ * Each keeps the Duo's own size: SpringBoard knows the Duo's screens by their sizes in points
  * (SpringBoardHome's screen type, from the main screen's), and lays out its Home Screen, Dock
  * and status bar for them; a panel of the Android screen's shape is another screen to it, laid
  * out for no device at all. The Android screens' shapes are within a percent of the panels'.
  */
 final class DuoDisplay {
-    static final String NATIVE_FOLD = "xiaomi-native-fold";
     static final String DIRECT = "duo-inner-relay";
     private static final String ACTIVE_DIRECT = "active-inner-relay";
-    private static final String ACTIVE = "active-native-fold";
 
     static android.content.SharedPreferences prefs(Context c) {
         return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -28,14 +26,9 @@ final class DuoDisplay {
 
     // Apply only at boot. A change in Settings must not remap a running guest.
     static void configure(Context c, boolean safe, java.util.List<String> extra, java.util.List<String> cmd) {
-        boolean enabled = DuoTurns.bootScale(prefs(c).getBoolean(NATIVE_FOLD, false), safe, extra);
         boolean direct = DisplayLink.LOADED && DuoTurns.bootScale(prefs(c).getBoolean(DIRECT, false), safe, extra);
-        prefs(c).edit().putBoolean(ACTIVE, enabled).putBoolean(ACTIVE_DIRECT, direct).apply();
+        prefs(c).edit().putBoolean(ACTIVE_DIRECT, direct).apply();
         if (direct) cmd.add("--duo-inner-relay");
-        if (enabled) {
-            java.util.Collections.addAll(cmd, "--panel", DuoTurns.mode(false, true) + "@383",
-                    "--panel2", DuoTurns.mode(true, true));
-        }
     }
 
     static boolean direct(Context c) {
@@ -43,7 +36,7 @@ final class DuoDisplay {
     }
 
     static String hostMode(Context c) {
-        return DuoTurns.mode(direct(c), prefs(c).getBoolean(ACTIVE, false));
+        return DuoTurns.mode(direct(c));
     }
 
     private DuoDisplay() {}
@@ -64,7 +57,7 @@ final class DuoDisplay {
 
     /** The panel iOS shows now: the inner one on the unfolded screen, the outer one on the folded. */
     static int[] shown(Context c) {
-        return DuoTurns.panel(onUnfoldedScreen(c), prefs(c).getBoolean(ACTIVE, false));
+        return DuoTurns.panel(onUnfoldedScreen(c));
     }
 
     /**
