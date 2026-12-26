@@ -38,6 +38,12 @@ if [ -z "$VERSION_NAME" ]; then
   VERSION_NAME="$(git describe --tags --match 'v[0-9]*' --dirty 2>/dev/null | sed 's/^v//')"
   [ -n "$VERSION_NAME" ] || { VERSION_NAME=0.0-unknown; echo "build-apk.sh: no git tag: version $VERSION_NAME"; }
 fi
+# This fork ships a Duo guest that the upstream release channel cannot serve.
+# Keep PR builds identifiable even when CI supplies the base version.
+case "$VERSION_NAME" in
+  *-duo) ;;
+  *) VERSION_NAME="$VERSION_NAME-duo" ;;
+esac
 if [ -z "$VERSION_CODE" ]; then
   VERSION_CODE="$(git rev-list --count HEAD 2>/dev/null)" || VERSION_CODE=
   [ -n "$VERSION_CODE" ] || { VERSION_CODE=1; echo "build-apk.sh: no git history: version code 1"; }

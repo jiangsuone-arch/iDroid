@@ -28,6 +28,14 @@ public final class PanelOutboxTest {
     }
 
     public static void main(String[] args) throws IOException {
+        PanelOutbox hinge = new PanelOutbox();
+        for (int i = 0; i < 9; i++) hinge.reading(i, 1, 0, 0, 0);
+        hinge.reading(100, PanelOutbox.HINGE, 180, 2, 0);
+        ByteBuffer fold = drain(hinge);
+        time(fold, 100);
+        if (fold.getInt() != SENSOR || fold.getInt() != 9 || fold.getFloat() != 180 || fold.getFloat() != 2)
+            throw new AssertionError("hinge must survive motion saturation and stay distinct from location (8)");
+
         PanelOutbox out = new PanelOutbox();
         out.sensor(100, SENSOR).put(new byte[16]);
         for (int f = 0; f < 2; ++f) out.input.sample(100, TOUCH).putInt(f).put(new byte[12]);

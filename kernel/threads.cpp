@@ -40,6 +40,7 @@ int g_fail_worker_create_count = 0;
 namespace {
 int g_base_nice = 0, g_min_nice = 0;  // startup niceness and RLIMIT_NICE floor
 bool g_nice_usable = false;
+std::atomic<duo_qos::Role> g_exec_role{duo_qos::Role::Default};
 thread_local int32_t t_nice = INT32_MIN;  // fallback cache when running without ThreadHost
 thread_local uint32_t t_qos_state = 0;
 
@@ -47,7 +48,9 @@ int32_t self_tid() { return static_cast<int32_t>(syscall(SYS_gettid)); }
 
 void apply_nice_tid(int32_t tid, int32_t* cached, int delta) {
   if (!g_nice_usable) return;
-  const int target = qos_nice::target_nice(g_base_nice, g_min_nice, delta);
+  const int normal = qos_nice::target_nice(g_base_nice, g_min_nice, delta);
+  const int wanted = duo_qos::nice(g_exec_role.load(std::memory_order_relaxed), normal);
+  const int target = wanted < g_min_nice ? g_min_nice : wanted;
   const int eff = target - g_base_nice;
   if (cached && __atomic_load_n(cached, __ATOMIC_RELAXED) == eff) return;
   const int saved = errno;
@@ -100,6 +103,13 @@ void qos_nice_init() {
   if (g_qos_nice && min_nice > base)
     logf("ikernel: QoS niceness off: RLIMIT_NICE %ld would not let a thread back to nice %d",
          static_cast<long>(rl.rlim_cur), base);
+}
+
+void set_exec_role(duo_qos::Role role) {
+  g_exec_role.store(role, std::memory_order_relaxed);
+  // Restore the inherited nice value on exec as well as on workqueue reuse.
+  t_nice = INT32_MIN;
+  apply_nice_tid(self_tid(), &t_nice, 0);
 }
 
 void qos_nice_reset_self(uint32_t initial_qos) {

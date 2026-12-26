@@ -515,6 +515,14 @@ public class GpuDriverTest {
         checkDriverOrder();
         checkRenderBoxGpu();
         Gpu.Attempt system = new Gpu.Attempt(Gpu.Driver.SYSTEM, false, false, Gpu.Probe.YES);
+        if (!Arrays.asList(Device.listed()).equals(Arrays.asList(Device.PHONE, Device.DUO, Device.PAD,
+                Device.MAC, Device.WATCH, Device.TV, Device.HOMEVIEW)))
+            throw new AssertionError("Duo must keep the existing device choices");
+        if (!Device.DUO.iphone() || !Device.DUO.ios() || !Device.DUO.supportsIpa()
+                || !"iPhone19,4".equals(Device.DUO.model) || Device.DUO.appCryptex() != null
+                || !"DeviceTree.v68ap.im4p".equals(Device.DUO.deviceTree()))
+            throw new AssertionError("wrong Duo firmware profile");
+        checkVibrancy(Device.DUO, system, true);
         checkVibrancy(Device.PHONE, system, true);
         checkVibrancy(Device.PAD, new Gpu.Attempt(Gpu.Driver.PANVK, true, false, Gpu.Probe.EXPERIMENTAL), true);
         checkVibrancy(Device.PHONE, new Gpu.Attempt(Gpu.Driver.SYSTEM, true, true, Gpu.Probe.APPS), false);

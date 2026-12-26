@@ -441,4 +441,8 @@
     <string name="settings_mac_orientation">显示方向</string>
     <string name="settings_mac_orientation_landscape">横屏</string>
     <string name="settings_mac_orientation_portrait">竖屏</string>
+    <string name="duo_native_fold">折叠屏原生分辨率</string>
+    <string name="duo_native_fold_detail">使用小米 18 Fold 的内屏（1672 × 2364）和外屏（1168 × 1712）分辨率。主屏幕布局可能变化，关闭后恢复 Duo 原始尺寸。</string>
+    <string name="duo_direct">内屏 GPU 直显</string>
+    <string name="duo_direct_detail">实验功能。将尺寸匹配的内屏画面直接交给 Android 显示。如果出现闪烁或黑屏，请关闭此项。</string>
 </resources>

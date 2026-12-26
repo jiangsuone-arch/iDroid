@@ -11,6 +11,13 @@ public final class UpdateVersionTest {
     }
 
     public static void main(String[] args) throws Exception {
+        check(!UpdateVersion.officialChannel("0.11.0-218-g45b8f769-duo"), "local Duo");
+        check(!UpdateVersion.officialChannel("0.12.0-duo"), "PR supplied version");
+        check(!UpdateVersion.officialChannel("0.0-unknown-duo"), "archive Duo");
+        check(!UpdateVersion.officialChannel("0"), "package lookup failed");
+        check(UpdateVersion.officialChannel("0.12.0"), "official release");
+        check(UpdateVersion.officialChannel("0.12.0-359-g1234567"), "ordinary beta");
+
         // Basic ordering and trailing zero equality.
         check(UpdateVersion.compare("0.10", "0.9") > 0, "0.10 > 0.9");
         check(UpdateVersion.compare("1.0", "1") == 0, "1.0 == 1");

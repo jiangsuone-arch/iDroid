@@ -83,8 +83,13 @@ final class UpdateCheck {
 
     private UpdateCheck() {}
 
+    static boolean enabled(Context c) {
+        return UpdateVersion.officialChannel(currentVersion(c));
+    }
+
     /** At a start of the app (an activity's onCreate): a newer release the user has not put off is offered. */
     static void onLaunch(Activity a) {
+        if (!enabled(a)) return;
         showOn = new java.lang.ref.WeakReference<>(a);
         if (launched) {
             showPending();
@@ -122,6 +127,10 @@ final class UpdateCheck {
     /** Asks GitHub on a thread of its own; the answer comes on the main thread. */
     static void check(Context c, Result result) {
         final String current = currentVersion(c);
+        if (!UpdateVersion.officialChannel(current)) {
+            result.done(null, null);
+            return;
+        }
         final boolean chinese = AppLanguage.locale(c).getLanguage().equals("zh");
         final boolean beta = beta(c);
         Handler main = new Handler(Looper.getMainLooper());
@@ -389,6 +398,7 @@ final class UpdateCheck {
      * build's has the release page instead: skipped, the next change's would be offered).
      */
     static void offer(Activity a, Release r, boolean atLaunch) {
+        if (!enabled(a)) return;
         TextView notes = new TextView(a);
         notes.setText(r.notes.isEmpty() ? a.getString(R.string.update_no_notes) : r.notes);
         notes.setTextSize(14);

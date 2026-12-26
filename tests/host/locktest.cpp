@@ -26,6 +26,7 @@
 #include "../../kernel/darwin.h"
 #include "../../kernel/lock.h"
 #include "../../kernel/proc.h"
+#include "../../kernel/duo_qos.h"
 #include "../../kernel/shm.h"
 #include "../../kernel/vm.h"
 
@@ -762,6 +763,17 @@ int main() {
     constexpr int64_t kSec = 1000000000LL;
     proc::ShedHistory hist;
     int shed_failures = 0;
+    using namespace idroid::duo_qos;
+    static_assert(classify("/sbin/launchd") == Role::Default);
+    static_assert(classify("/Applications/Preferences.app/Preferences") == Role::UI);
+    static_assert(classify("/var/containers/A.app/A") == Role::UI);
+    static_assert(classify("/Applications/A.app/PlugIns/X.appex/X") == Role::Background);
+    static_assert(classify("/System/Library/X.appex/com.apple.WebKit.WebContent") == Role::UI);
+    static_assert(classify("/usr/libexec/backboardd") == Role::UI);
+    static_assert(idroid::duo_qos::nice(classify("/usr/libexec/trustd"), -8) == 19);
+    static_assert(idroid::duo_qos::nice(classify("/usr/libexec/identityservicesd"), 0) == 19);
+    static_assert(idroid::duo_qos::nice(Role::UI, 10) == 0);
+    static_assert(idroid::duo_qos::nice(Role::Background, -8) == 15);
 
     auto check_boundary = [&](const char* label, const char* path, int64_t since, int64_t wait,
                               bool severe) {
@@ -800,6 +812,28 @@ int main() {
       check_boundary("ladder_severe", wallpaper, t, 20 * kSec, true);
       t += wait;
     }
+
+    // Count pressure alone allows a first kill, then leaves restarts alone
+    // longer. Lower memory must still restore the ordinary and severe limits.
+    hist = proc::ShedHistory{};
+    t = 0;
+    for (int64_t seconds : {80, 160, 320, 640, 640}) {
+      if (!hist.may_shed(wallpaper, t, false, true)) ++shed_failures;
+      hist.shed(wallpaper, t, true);
+      if (hist.may_shed(wallpaper, t + seconds * kSec - 1, false, true) ||
+          !hist.may_shed(wallpaper, t + 20 * kSec, true) ||
+          (t == 0 && !hist.may_shed(wallpaper, 20 * kSec, false)) ||
+          !hist.may_shed("/Other.appex/Other", t, false, true))
+        ++shed_failures;
+      t += seconds * kSec;
+    }
+    hist.shed(wallpaper, t + 640 * kSec, true);
+    if (!hist.may_shed(wallpaper, t + 720 * kSec, false, true)) ++shed_failures;
+
+    if (!hist.recent_restart(wallpaper, t + 1279 * kSec) ||
+        hist.recent_restart(wallpaper, t + 1280 * kSec) ||
+        hist.recent_restart("/Other.appex/Other", t + 641 * kSec) ||
+        !hist.may_shed(wallpaper, t + 660 * kSec, true)) ++shed_failures;
 
     // 6b. Boundary between doubling and reset at 2 * wait_ns on the exact nanosecond.
     hist = proc::ShedHistory{};
@@ -1048,6 +1082,7 @@ int main() {
     std::atomic<uint32_t> ready;
     std::atomic<uint32_t> waiter_started;
     std::atomic<uint32_t> wake_word;
+    shm::PeerQuiesce peer_quiesce;
   };
   QuiesceShared* qs = shm::make<QuiesceShared>();
   const int recoveries_before = g_recoveries.load(std::memory_order_relaxed);
@@ -1258,6 +1293,285 @@ int main() {
              g_recoveries.load(std::memory_order_relaxed) == reset_rec_before;
   printf("reset_after_fork: %s\n", reset_ok ? "ok" : "FAILED");
   if (!reset_ok) failures++;
+
+  // 7b. Cross-process peer quiescing before SIGKILL drains active shm::Lock holders
+  //     (including nested locks and arena allocations) without stalling on a thread
+  //     blocked on a lock held by another process, recovers on cancel or killer death,
+  //     detaches across fork(), and avoids touching reused slots after unbind_quiesce().
+  {
+    auto wait_ready_or_exit = [](pid_t pid, const std::atomic<uint32_t>& counter, uint32_t want,
+                                 const std::atomic<uint32_t>* extra, uint32_t extra_want,
+                                 double timeout_s) -> bool {
+      const double deadline = now() + timeout_s;
+      while (now() < deadline) {
+        if (counter.load(std::memory_order_acquire) >= want &&
+            (!extra || extra->load(std::memory_order_acquire) >= extra_want)) {
+          return true;
+        }
+        int st = 0;
+        if (pid > 0 && waitpid(pid, &st, WNOHANG) == pid) return false;
+        usleep(100);
+      }
+      return false;
+    };
+
+    const int peer_rec_before = g_recoveries.load(std::memory_order_relaxed);
+    constexpr int kPeerRounds = 40;
+    int peer_ok = 0;
+    bool peer_torn = false;
+    double pt0 = now();
+    // Hold qs->blocked in a separate helper process so the parent calls wait_peer_quiesce
+    // with no shm::Lock held while victim's waiter thread stays genuinely blocked on qs->blocked.
+    qs->wake_word.store(0, std::memory_order_release);
+    qs->ready.store(0, std::memory_order_release);
+    fflush(stdout);
+    pid_t holder = fork();
+    if (holder == 0) {
+      shm::reset_after_fork();
+      {
+        shm::Hold hb(qs->blocked);
+        qs->ready.store(1, std::memory_order_release);
+        while (qs->wake_word.load(std::memory_order_acquire) == 0) {
+          shm::wait_raw(&qs->wake_word, 0, 5000000000LL);
+        }
+      }
+      _exit(0);
+    }
+    bool holder_ok = holder > 0 && wait_ready_or_exit(holder, qs->ready, 1, nullptr, 0, 5.0);
+    if (!holder_ok) {
+      if (holder > 0) {
+        ::kill(holder, SIGKILL);
+        waitpid(holder, nullptr, 0);
+      }
+      failures++;
+    } else {
+      for (int round = 0; round < kPeerRounds; ++round) {
+        qs->ready.store(0, std::memory_order_relaxed);
+        qs->waiter_started.store(0, std::memory_order_relaxed);
+        qs->peer_quiesce.state.store(0, std::memory_order_release);
+        qs->peer_quiesce.owner.store(0, std::memory_order_release);
+        const uint64_t prev_a = qs->a;
+        fflush(stdout);
+        pid_t victim = fork();
+        if (victim < 0) break;
+        if (victim == 0) {
+          shm::reset_after_fork();
+          shm::bind_quiesce(&qs->peer_quiesce);
+          auto hammer = [](void* arg) -> void* {
+            auto* st = static_cast<QuiesceShared*>(arg);
+            bool signaled = false;
+            while (true) {
+              shm::Hold h1(st->outer);
+              st->a++;
+              {
+                shm::Hold h2(st->inner);
+                void* tmp = shm::alloc(64);
+                shm::free(tmp);
+                for (int k = 0; k < 256; ++k) asm volatile("yield");
+              }
+              st->b++;
+              if (!signaled) {
+                signaled = true;
+                st->ready.fetch_add(1, std::memory_order_release);
+              }
+            }
+            return nullptr;
+          };
+          auto waiter = [](void* arg) -> void* {
+            auto* st = static_cast<QuiesceShared*>(arg);
+            st->waiter_started.store(1, std::memory_order_release);
+            shm::Hold hb(st->blocked);
+            return nullptr;
+          };
+          pthread_t threads[4];
+          for (int i = 0; i < 3; ++i) {
+            if (pthread_create(&threads[i], nullptr, hammer, qs) != 0) _exit(2);
+          }
+          if (pthread_create(&threads[3], nullptr, waiter, qs) != 0) _exit(2);
+          while (true) pause();
+        }
+        if (!wait_ready_or_exit(victim, qs->ready, 3, &qs->waiter_started, 1, 5.0)) {
+          ::kill(victim, SIGKILL);
+          waitpid(victim, nullptr, 0);
+          break;
+        }
+        usleep(500);
+        if (shm::begin_peer_quiesce(&qs->peer_quiesce)) {
+          shm::wait_peer_quiesce(&qs->peer_quiesce);
+        }
+        ::kill(victim, SIGKILL);
+        int st = 0;
+        waitpid(victim, &st, 0);
+        {
+          shm::Hold h1(qs->outer);
+          shm::Hold h2(qs->inner);
+          void* p = shm::alloc(64);
+          shm::free(p);
+          if (qs->a != qs->b) peer_torn = true;
+          if (WIFSIGNALED(st) && WTERMSIG(st) == SIGKILL && qs->a == qs->b && qs->a > prev_a) {
+            peer_ok++;
+          }
+        }
+      }
+      qs->wake_word.store(1, std::memory_order_release);
+      shm::futex_wake_all(&qs->wake_word);
+      int hst = 0;
+      waitpid(holder, &hst, 0);
+      if (!WIFEXITED(hst) || WEXITSTATUS(hst) != 0) failures++;
+      {
+        shm::Hold hb(qs->blocked);
+      }
+    }
+    const int peer_rec = g_recoveries.load(std::memory_order_relaxed) - peer_rec_before;
+    printf("peer_quiesce before SIGKILL: %d/%d rounds ok, torn=%d, recoveries=%d, %.2f s\n",
+           peer_ok, kPeerRounds, peer_torn ? 1 : 0, peer_rec, now() - pt0);
+    if (peer_ok != kPeerRounds || peer_torn || peer_rec != 0) failures++;
+
+    // Verify cancel_peer_quiesce() resumes a peer-stopped victim cleanly.
+    qs->ready.store(0, std::memory_order_release);
+    qs->wake_word.store(0, std::memory_order_release);
+    qs->peer_quiesce.state.store(0, std::memory_order_release);
+    qs->peer_quiesce.owner.store(0, std::memory_order_release);
+    const uint64_t before_cancel = qs->a;
+    fflush(stdout);
+    pid_t cancel_victim = fork();
+    if (cancel_victim == 0) {
+      shm::reset_after_fork();
+      shm::bind_quiesce(&qs->peer_quiesce);
+      qs->ready.store(1, std::memory_order_release);
+      while (qs->wake_word.load(std::memory_order_acquire) == 0) usleep(100);
+      {
+        shm::Hold h(qs->outer);
+        qs->a++;
+        qs->b++;
+      }
+      _exit(0);
+    }
+    bool cancel_ok = false;
+    if (cancel_victim > 0 && wait_ready_or_exit(cancel_victim, qs->ready, 1, nullptr, 0, 5.0)) {
+      shm::begin_peer_quiesce(&qs->peer_quiesce);
+      qs->wake_word.store(1, std::memory_order_release);
+      usleep(3000);
+      const bool held_back = (qs->a == before_cancel);
+      shm::cancel_peer_quiesce(&qs->peer_quiesce);
+      int cst = 0;
+      waitpid(cancel_victim, &cst, 0);
+      cancel_ok = held_back && WIFEXITED(cst) && WEXITSTATUS(cst) == 0 &&
+                  qs->a == before_cancel + 1 && qs->a == qs->b;
+    } else if (cancel_victim > 0) {
+      ::kill(cancel_victim, SIGKILL);
+      waitpid(cancel_victim, nullptr, 0);
+    }
+    printf("peer_quiesce cancel resume: %s\n", cancel_ok ? "ok" : "FAILED");
+    if (!cancel_ok) failures++;
+
+    // Verify a victim recovers if the drainer itself dies mid-drain without cancelling.
+    qs->ready.store(0, std::memory_order_release);
+    qs->wake_word.store(0, std::memory_order_release);
+    qs->peer_quiesce.state.store(0, std::memory_order_release);
+    qs->peer_quiesce.owner.store(0, std::memory_order_release);
+    const uint64_t before_dead_killer = qs->a;
+    fflush(stdout);
+    pid_t dead_killer = fork();
+    if (dead_killer == 0) {
+      shm::reset_after_fork();
+      shm::begin_peer_quiesce(&qs->peer_quiesce);
+      _exit(0);  // dies without cancelling
+    }
+    if (dead_killer > 0) waitpid(dead_killer, nullptr, 0);
+    fflush(stdout);
+    pid_t survivor = fork();
+    if (survivor == 0) {
+      shm::reset_after_fork();
+      shm::bind_quiesce(&qs->peer_quiesce);
+      {
+        shm::Hold h(qs->outer);
+        qs->a++;
+        qs->b++;
+      }
+      _exit(0);
+    }
+    bool dead_killer_ok = false;
+    if (survivor > 0) {
+      int sst = 0;
+      waitpid(survivor, &sst, 0);
+      dead_killer_ok = WIFEXITED(sst) && WEXITSTATUS(sst) == 0 &&
+                       qs->a == before_dead_killer + 1 && qs->a == qs->b &&
+                       (qs->peer_quiesce.state.load(std::memory_order_acquire) & (0x7FFu << 20)) == 0;
+    }
+    printf("peer_quiesce dead-killer recovery: %s\n", dead_killer_ok ? "ok" : "FAILED");
+    if (!dead_killer_ok) failures++;
+
+    // Verify unbind_quiesce() after quiesce_others() keeps detached teardown from
+    // decrementing a reused slot's counter when a final QuiesceGuard unwinds.
+    qs->peer_quiesce.state.store(0, std::memory_order_release);
+    qs->peer_quiesce.owner.store(0, std::memory_order_release);
+    fflush(stdout);
+    pid_t detached = fork();
+    if (detached == 0) {
+      shm::reset_after_fork();
+      shm::bind_quiesce(&qs->peer_quiesce);
+      shm::quiesce_others();
+      shm::unbind_quiesce();
+      {
+        shm::QuiesceGuard g;
+        // Simulate release_slot() + immediate slot reuse zeroing peer_quiesce before g ends.
+        qs->peer_quiesce.state.store(0, std::memory_order_release);
+      }
+      _exit(0);
+    }
+    bool detach_exit_ok = false;
+    if (detached > 0) {
+      int dst = 0;
+      waitpid(detached, &dst, 0);
+      detach_exit_ok = WIFEXITED(dst) && WEXITSTATUS(dst) == 0 &&
+                       qs->peer_quiesce.state.load(std::memory_order_acquire) == 0;
+    }
+    printf("peer_quiesce detached-exit unbind: %s\n", detach_exit_ok ? "ok" : "FAILED");
+    if (!detach_exit_ok) failures++;
+
+    // Verify a child forked from a bound parent detaches from the parent's peer_quiesce block.
+    qs->peer_quiesce.state.store(0, std::memory_order_release);
+    qs->peer_quiesce.owner.store(0, std::memory_order_release);
+    const uint64_t before_fork_detach = qs->a;
+    fflush(stdout);
+    pid_t bound_parent = fork();
+    if (bound_parent == 0) {
+      shm::reset_after_fork();
+      shm::bind_quiesce(&qs->peer_quiesce);
+      pid_t child = fork();
+      if (child < 0) _exit(2);
+      if (child == 0) {
+        // Deliberately do NOT call shm::reset_after_fork() here: MADV_WIPEONFORK must
+        // detach shared_quiesce automatically even if the parent is peer-quiesced.
+        const double dl = now() + 5.0;
+        while ((qs->peer_quiesce.state.load(std::memory_order_acquire) & (0x7FFu << 20)) == 0 &&
+               now() < dl) {
+          usleep(100);
+        }
+        {
+          shm::Hold h(qs->outer);
+          qs->a++;
+          qs->b++;
+        }
+        _exit(0);
+      }
+      shm::begin_peer_quiesce(&qs->peer_quiesce);
+      int cst = 0;
+      waitpid(child, &cst, 0);
+      shm::cancel_peer_quiesce(&qs->peer_quiesce);
+      _exit(WIFEXITED(cst) && WEXITSTATUS(cst) == 0 ? 0 : 1);
+    }
+    bool detach_ok = false;
+    if (bound_parent > 0) {
+      int bpst = 0;
+      waitpid(bound_parent, &bpst, 0);
+      detach_ok = WIFEXITED(bpst) && WEXITSTATUS(bpst) == 0 &&
+                  qs->a == before_fork_detach + 1 && qs->a == qs->b;
+    }
+    printf("peer_quiesce fork detach: %s\n", detach_ok ? "ok" : "FAILED");
+    if (!detach_ok) failures++;
+  }
 
   // 8. idroid::Lock preserves host errno across uncontended and contended/interrupted waits.
   test_kernel_lock_errno(failures);

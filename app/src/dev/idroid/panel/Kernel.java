@@ -189,6 +189,7 @@ final class Kernel {
         cmd.add(ikernel);
         cmd.add("--root");
         cmd.add(new File(home, "root").getPath());
+        if (device == Device.DUO) DuoDisplay.configure(c, safe, extra, cmd);
         // The panel and the speaker on sockets in the app's own directory, not TCP ports on
         // 127.0.0.1 that any program on the phone could connect to (#1521) or already hold
         // (#114). --panel-port in ikernel.args opens TCP too, for tools/panel.py.
@@ -712,8 +713,9 @@ final class Kernel {
 
     /** Finish a requested restart even if its activity goes away while the guest stops. */
     static synchronized void restartPhone(Context c) {
-        if (Device.current(c) != Device.PHONE || !hasFirmware(c)) return;
-        switchTo(c, Device.PHONE);
+        Device d = Device.current(c);
+        if (!d.iphone() || !hasFirmware(c)) return;
+        switchTo(c, d);
         boot(c);
     }
 

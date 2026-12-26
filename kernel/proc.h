@@ -282,10 +282,19 @@ class ShedHistory {
   static constexpr int64_t wait_ns(int again) {
     return kBaseNs << (again < 0 ? 0 : again > kMaxDoublings ? kMaxDoublings : again);
   }
+  // Count-driven trimming is optional. Start two steps up the existing ladder
+  // for a path already shed. A drop below the on-demand floor removes that
+  // extra grace immediately, even if the last kill was proactive.
+  static constexpr int64_t retry_ns(int again, bool proactive) {
+    return wait_ns(again + (proactive ? 2 : 0));
+  }
+  // On Duo a rapid restart under count pressure should not keep consuming
+  // launch work. Memory pressure still uses the original adaptive ladder.
+  bool recent_restart(const char* path, int64_t now_ns) const;
   // Whether path may be shed at now_ns.
-  bool may_shed(const char* path, int64_t now_ns, bool severe) const;
+  bool may_shed(const char* path, int64_t now_ns, bool severe, bool proactive = false) const;
   // path was shed at now_ns.
-  void shed(const char* path, int64_t now_ns);
+  void shed(const char* path, int64_t now_ns, bool proactive = false);
 
  private:
   static constexpr int kCap = 512;  // more than the 320 a severe shortage sheds in 20 s
@@ -439,6 +448,7 @@ extern const char* g_guest_env[16];
 extern bool g_guest_env_all[16];
 extern int g_nguest_env;
 // Optional comma-separated executable names for cluster affinity.
+extern bool g_duo_qos;
 extern const char* g_p_core_programs;
 extern const char* g_e_core_programs;
 extern bool g_sileo_enabled;  // read-only boot decision for the installer

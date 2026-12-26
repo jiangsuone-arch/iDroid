@@ -1369,21 +1369,25 @@ public final class SettingsActivity extends Activity {
         }
 
         // ABOUT
-        indexSetting(R.string.settings_update,
-                "update version release download ota 检查更新 版本 升级 下载", Page.ABOUT,
-                R.drawable.ic_ui_home_update, orange);
-        indexSetting(R.string.settings_beta,
-                "beta test pre release 测试版 预览版", Page.ABOUT,
-                R.drawable.ic_ui_home_update, orange);
+        if (UpdateCheck.enabled(this)) {
+            indexSetting(R.string.settings_update,
+                    "update version release download ota 检查更新 版本 升级 下载", Page.ABOUT,
+                    R.drawable.ic_ui_home_update, orange);
+            indexSetting(R.string.settings_beta,
+                    "beta test pre release 测试版 预览版", Page.ABOUT,
+                    R.drawable.ic_ui_home_update, orange);
+        }
         indexSetting(R.string.about_site,
                 "website site web 网站 官网", Page.ABOUT,
                 R.drawable.ic_ui_home_update, orange);
         indexSetting(R.string.about_source,
                 "source code github 源代码 源码 仓库", Page.ABOUT,
                 R.drawable.ic_ui_home_update, orange);
-        indexSetting(R.string.about_releases,
-                "releases versions download 所有版本 发布 下载", Page.ABOUT,
-                R.drawable.ic_ui_home_update, orange);
+        if (UpdateCheck.enabled(this)) {
+            indexSetting(R.string.about_releases,
+                    "releases versions download 所有版本 发布 下载", Page.ABOUT,
+                    R.drawable.ic_ui_home_update, orange);
+        }
         indexSetting(R.string.settings_licenses,
                 "licenses open source 许可证 开源", Page.LICENSES,
                 R.drawable.ic_ui_info, grey);
@@ -1598,6 +1602,19 @@ public final class SettingsActivity extends Activity {
         }
         Device current = Device.current(this);
         TextView phoneZoomDetail = null;
+        if (current == Device.DUO) {
+            android.content.SharedPreferences prefs = DuoDisplay.prefs(this);
+            LinearLayout scale = group(null);
+            ui.switchRow(scale, getString(R.string.duo_native_fold),
+                    getString(R.string.duo_native_fold_detail),
+                    prefs.getBoolean(DuoDisplay.NATIVE_FOLD, false),
+                    (button, checked) -> prefs.edit().putBoolean(DuoDisplay.NATIVE_FOLD, checked).apply());
+            ui.switchRow(scale, getString(R.string.duo_direct),
+                    getString(R.string.duo_direct_detail),
+                    prefs.getBoolean(DuoDisplay.DIRECT, false),
+                    (button, checked) -> prefs.edit().putBoolean(DuoDisplay.DIRECT, checked).apply());
+            ui.footer(scale, getString(R.string.display_next_boot));
+        }
         PhoneDisplay phoneDisplay = null;
         LinearLayout g;
         if (Device.current(this) == Device.PHONE) {
@@ -1747,7 +1764,7 @@ public final class SettingsActivity extends Activity {
         title.setText(R.string.settings_cat_controls);
         Device current = Device.current(this);
         LinearLayout g = current == Device.MAC ? null : group(null);
-        if (current == Device.PHONE) {
+        if (current.iphone()) {
             row(g, getString(R.string.nav_title), getString(R.string.nav_detail), v -> {
                 startActivity(new android.content.Intent(this, MainActivity.class)
                         .setAction(GuestQuickActions.ACTION)
@@ -1767,7 +1784,7 @@ public final class SettingsActivity extends Activity {
                     prefs.getBoolean(NativeAlarms.ENABLED, false),
                     (button, checked) -> prefs.edit().putBoolean(NativeAlarms.ENABLED, checked).apply());
         }
-        if (current == Device.PHONE && MainActivity.hasPip(this)) {
+        if (current.iphone() && MainActivity.hasPip(this)) {
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
             if (Device.WATCH.installed(this)) {
                 ui.switchRow(g, getString(R.string.companion_auto_float),
@@ -1783,7 +1800,7 @@ public final class SettingsActivity extends Activity {
                         button.post(this::render);  // (not inside the switch's own callback)
                     });
         }
-        if (current == Device.PHONE && android.os.Build.VERSION.SDK_INT >= 30) {
+        if (current.iphone() && android.os.Build.VERSION.SDK_INT >= 30) {
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
             boolean on = prefs.getBoolean(MainActivity.NAV_BAR, false);
             ui.switchRow(g, getString(R.string.settings_nav_bar),
@@ -1792,14 +1809,18 @@ public final class SettingsActivity extends Activity {
                         prefs.edit().putBoolean(MainActivity.NAV_BAR, checked).apply();
                         button.post(this::render);
                     });
-            boolean room = prefs.getBoolean(MainActivity.STATUS_ROOM, false);
-            ui.switchRow(g, getString(R.string.settings_status_room),
-                    getString(room ? R.string.settings_status_room_on : R.string.settings_status_room_off), room,
-                    (button, checked) -> {
-                        prefs.edit().putBoolean(MainActivity.STATUS_ROOM, checked).apply();
-                        button.post(this::render);
-                    });
-            if (!on) {
+            // The room at the top and at the bottom are the iPhone's alone (MainActivity's
+            // leavesRoomAtTop and leavesRoomAtBottom).
+            if (current == Device.PHONE) {
+                boolean room = prefs.getBoolean(MainActivity.STATUS_ROOM, false);
+                ui.switchRow(g, getString(R.string.settings_status_room),
+                        getString(room ? R.string.settings_status_room_on : R.string.settings_status_room_off), room,
+                        (button, checked) -> {
+                            prefs.edit().putBoolean(MainActivity.STATUS_ROOM, checked).apply();
+                            button.post(this::render);
+                        });
+            }
+            if (current == Device.PHONE && !on) {
                 boolean bottomRoom = prefs.getBoolean(MainActivity.BOTTOM_ROOM, false);
                 ui.switchRow(g, getString(R.string.settings_bottom_room),
                         getString(bottomRoom ? R.string.settings_bottom_room_on : R.string.settings_bottom_room_off),
@@ -1892,7 +1913,7 @@ public final class SettingsActivity extends Activity {
         if (current.ios()) {
             row(g, getString(R.string.share_install), getString(current == Device.PAD ? R.string.share_detail_pad : R.string.share_detail),
                     v -> Installer.manageHelper(this, current));
-            if (current == Device.PHONE)
+            if (current.iphone())
                 row(g, getString(R.string.clip_title), getString(R.string.clip_detail), v -> GuestClipboard.menu(this));
             row(g, getString(R.string.folder_title), getString(R.string.folder_detail),
                     v -> AndroidFolder.choose(this, current));
@@ -3344,28 +3365,32 @@ public final class SettingsActivity extends Activity {
         label(head, getString(R.string.settings_version, version()), 14, GREY).setGravity(Gravity.CENTER_HORIZONTAL);
         body.addView(head);
 
-        LinearLayout g = group(null);
-        updateDetail = row(g, getString(R.string.settings_update), getString(R.string.settings_version, version()), v -> checkUpdate());
-        if (checking || updateFinished) applyUpdateResult(updateDetail);
-        ui.switchRow(g, getString(R.string.settings_beta), getString(R.string.settings_beta_detail), UpdateCheck.beta(this),
-                (button, checked) -> {
-                    UpdateCheck.setBeta(this, checked);
-                    if (checked) {
-                        button.post(this::checkUpdate);  // what turning it on is for
-                    } else {
-                        clearUpdateResult();
-                        if (updateDetail != null) {
-                            updateDetail.setText(getString(R.string.settings_version, version()));
-                            updateDetail.setTextColor(GREY);
+        if (UpdateCheck.enabled(this)) {
+            LinearLayout g = group(null);
+            updateDetail = row(g, getString(R.string.settings_update), getString(R.string.settings_version, version()), v -> checkUpdate());
+            if (checking || updateFinished) applyUpdateResult(updateDetail);
+            ui.switchRow(g, getString(R.string.settings_beta), getString(R.string.settings_beta_detail), UpdateCheck.beta(this),
+                    (button, checked) -> {
+                        UpdateCheck.setBeta(this, checked);
+                        if (checked) {
+                            button.post(this::checkUpdate);  // what turning it on is for
+                        } else {
+                            clearUpdateResult();
+                            if (updateDetail != null) {
+                                updateDetail.setText(getString(R.string.settings_version, version()));
+                                updateDetail.setTextColor(GREY);
+                            }
                         }
-                    }
-                });
-        ui.footer(g, getString(R.string.settings_beta_note));
+                    });
+            ui.footer(g, getString(R.string.settings_beta_note));
+        }
         paragraph(getString(R.string.about_body));
-        g = group(null);
+        LinearLayout g = group(null);
         row(g, getString(R.string.about_site), "idroid.run", v -> UpdateCheck.open(this, SITE));
         row(g, getString(R.string.about_source), "github.com/" + UpdateCheck.REPO, v -> UpdateCheck.open(this, SOURCE));
-        row(g, getString(R.string.about_releases), null, v -> UpdateCheck.open(this, SOURCE + "/releases"));
+        if (UpdateCheck.enabled(this)) {
+            row(g, getString(R.string.about_releases), null, v -> UpdateCheck.open(this, SOURCE + "/releases"));
+        }
         row(g, getString(R.string.settings_licenses), null, v -> go(Page.LICENSES));
         paragraph(getString(R.string.about_firmware));
         paragraph(getString(R.string.about_trademark));

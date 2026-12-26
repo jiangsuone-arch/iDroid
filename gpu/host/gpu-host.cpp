@@ -3635,8 +3635,10 @@ class Host {
         const auto now = std::chrono::steady_clock::now();
         if (now >= deadline) {
           if (++surface_waits_out_ <= 8)
-            say("surface %u: a CPU lock goes on with a command buffer that writes it not complete after 5 s",
-                surface);
+            say("surface %u: a CPU lock goes on with a command buffer that writes it not complete after 5 s"
+                " (queue %llu, sequence %llu, %s, download %s)",
+                surface, (unsigned long long)pending->first, (unsigned long long)pending->second,
+                read_only ? "read" : "write", written ? "requested" : "unneeded");
           break;
         }
         queue_waiters_.wait_until(queues, pending->first, pending->second, std::min(deadline, next_qcheck));
