@@ -51,8 +51,7 @@
 static const unsigned char kRepeatOnce = 2;
 
 // Private CoreLocation status SPI observed in the iOS 27.2.1 CoreLocation runtime
-// (alongside client dictionary keys isSystemService, LocationTimeStarted, LocationTimeStopped,
-// and LocationDesiredAccuracy).
+// (alongside client dictionary keys isSystemService, LocationTimeStarted, LocationTimeStopped).
 @interface CLLocationManager (Private)
 + (void)setLocationServicesEnabled:(BOOL)enabled;
 + (id)activeLocationClientsWithInfo;
@@ -143,46 +142,31 @@ static void publish_demand(uint32_t demand) {
   NSLog(@"idroid-location: demand -> %u", demand);
 }
 
-static const uint32_t kDemandOff = 0;
-static const uint32_t kDemandBalanced = 1;
-static const uint32_t kDemandHigh = 2;
-
-static uint32_t client_dict_demand_level(NSDictionary* dict, BOOL checkDict) {
-  if ([dict[@"isSystemService"] boolValue]) return kDemandOff;
-  if (checkDict && ![CLLocationManager isLocationActiveForLocationDictionary:dict]) return kDemandOff;
+static BOOL client_dict_active_now(NSDictionary* dict, BOOL checkDict) {
+  if ([dict[@"isSystemService"] boolValue]) return NO;
+  if (checkDict && ![CLLocationManager isLocationActiveForLocationDictionary:dict]) return NO;
   // isLocationActiveForLocationDictionary: remains YES for recently stopped clients (for
   // Settings' privacy arrow); require an active session whose start post-dates its last stop.
   double started = [dict[@"LocationTimeStarted"] doubleValue];
   double stopped = [dict[@"LocationTimeStopped"] doubleValue];
-  if (!(started > 0 && started > stopped)) return kDemandOff;
-  id acc = dict[@"LocationDesiredAccuracy"];
-  if ([acc isKindOfClass:[NSNumber class]]) {
-    // CoreLocation: BestForNavigation (-2), Best (-1), NearestTenMeters (10) -> high accuracy;
-    // HundredMeters (100), Kilometer (1000), ThreeKilometers (3000), Reduced (5000) -> balanced.
-    double meters = [(NSNumber*)acc doubleValue];
-    if (meters >= 100.0) return kDemandBalanced;
-  }
-  return kDemandHigh;
+  return started > 0 && started > stopped;
 }
 
-static uint32_t clients_demand_level(id clients, BOOL checkDict) {
-  if (!clients) return kDemandOff;
+static BOOL any_client_active(id clients, BOOL checkDict) {
+  if (!clients) return NO;
   NSArray* entries = nil;
   if ([clients isKindOfClass:[NSDictionary class]]) {
     entries = [(NSDictionary*)clients allValues];
   } else if ([clients isKindOfClass:[NSArray class]]) {
     entries = (NSArray*)clients;
   } else {
-    return kDemandOff;
+    return NO;
   }
-  uint32_t best = kDemandOff;
   for (id item in entries) {
     if (![item isKindOfClass:[NSDictionary class]]) continue;
-    uint32_t lvl = client_dict_demand_level((NSDictionary*)item, checkDict);
-    if (lvl > best) best = lvl;
-    if (best == kDemandHigh) break;
+    if (client_dict_active_now((NSDictionary*)item, checkDict)) return YES;
   }
-  return best;
+  return NO;
 }
 
 static BOOL needs_bootstrap(void) {
@@ -191,49 +175,46 @@ static BOOL needs_bootstrap(void) {
   return access(kEnabledMark, F_OK) != 0;
 }
 
-static uint32_t query_location_demand_level(void) {
-  if (needs_bootstrap()) return kDemandBalanced;
-  uint32_t best = kDemandOff;
+static BOOL query_location_clients_active(void) {
+  if (needs_bootstrap()) return YES;
+  if (statusbar_token >= 0) {
+    uint64_t sb = 0;
+    if (notify_get_state(statusbar_token, &sb) == NOTIFY_STATUS_OK && sb != 0) return YES;
+  }
   BOOL checkDict = [CLLocationManager respondsToSelector:@selector(isLocationActiveForLocationDictionary:)];
   if ([CLLocationManager respondsToSelector:@selector(activeLocationClientsWithInfo)]) {
-    uint32_t lvl = clients_demand_level([CLLocationManager activeLocationClientsWithInfo], checkDict);
-    if (lvl > best) best = lvl;
+    id clients = [CLLocationManager activeLocationClientsWithInfo];
+    if (any_client_active(clients, checkDict)) return YES;
   }
-  if (best < kDemandHigh && [CLLocationManager respondsToSelector:@selector(appsUsingLocationWithInfo)]) {
-    uint32_t lvl = clients_demand_level([CLLocationManager appsUsingLocationWithInfo], checkDict);
-    if (lvl > best) best = lvl;
+  if ([CLLocationManager respondsToSelector:@selector(appsUsingLocationWithInfo)]) {
+    id clients = [CLLocationManager appsUsingLocationWithInfo];
+    if (any_client_active(clients, checkDict)) return YES;
   }
-  if (best == kDemandOff && statusbar_token >= 0) {
-    uint64_t sb = 0;
-    if (notify_get_state(statusbar_token, &sb) == NOTIFY_STATUS_OK && sb != 0)
-      best = kDemandBalanced;
-  }
-  return best;
+  return NO;
 }
 
-static void apply_demand_on_main(uint32_t level) {
+static void apply_demand_on_main(BOOL active) {
   if (needs_bootstrap()) {
-    if (level < kDemandBalanced) level = kDemandBalanced;
+    active = YES;
   } else if (receiver) {
-    level = kDemandOff;
+    active = NO;
   }
-  if (published_demand < 0 || (int)level >= published_demand) {
+  if (active) {
     [idle_timer invalidate];
     idle_timer = nil;
-    publish_demand(level);
-  } else if (!idle_timer) {
-    // Brief grace period before stepping down accuracy or stopping updates so back-to-back
-    // location requests do not flap Android's LocationManager or GNSS.
+    publish_demand(1);
+  } else if (published_demand < 0) {
+    publish_demand(0);
+  } else if (published_demand != 0 && !idle_timer) {
+    // Brief grace period so back-to-back location requests do not flap Android's LocationManager.
     idle_timer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:NO block:^(NSTimer* timer) {
       if (timer != idle_timer) return;
       idle_timer = nil;
       dispatch_async(demand_queue, ^{
-        uint32_t still = query_location_demand_level();
+        BOOL still = query_location_clients_active();
         dispatch_async(dispatch_get_main_queue(), ^{
-          uint32_t want = needs_bootstrap()
-                              ? (still > kDemandBalanced ? still : kDemandBalanced)
-                              : (receiver ? kDemandOff : still);
-          publish_demand(want);
+          BOOL want = needs_bootstrap() || (!receiver && still);
+          publish_demand(want ? 1 : 0);
         });
       });
     }];
@@ -242,8 +223,8 @@ static void apply_demand_on_main(uint32_t level) {
 
 static void schedule_demand_check(void) {
   dispatch_async(demand_queue, ^{
-    uint32_t level = query_location_demand_level();
-    dispatch_async(dispatch_get_main_queue(), ^{ apply_demand_on_main(level); });
+    BOOL active = query_location_clients_active();
+    dispatch_async(dispatch_get_main_queue(), ^{ apply_demand_on_main(active); });
   });
 }
 
