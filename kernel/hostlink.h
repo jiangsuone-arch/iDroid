@@ -25,8 +25,7 @@
 //     whatever the last frame was; the rate, in Hz, is how often iOS draws at most, which
 //     is what the client's screen should refresh at: 0 from a server that does not say);
 //   a motion sensor's rate: u32 'IDSR', u32 sensor (1 accelerometer, 2 gyro, 3 magnetometer,
-//     4 device motion, 5 orientation, 6 ambient light, 7 compass device motion,
-//     8 location: 0 off, 1 balanced, 2 high accuracy), u32 microseconds
+//     4 device motion, 5 orientation, 6 ambient light, 7 compass device motion, 8 location, 9 hinge), u32 microseconds
 //     between the samples iOS wants of it, 0: none (sensor off), u32 0. Sent when it changes and,
 //     for the sensors that are on, to a client that connects.
 //   a hardware cursor image: u32 'IDCB', u32 width, u32 height, u32 sequence, then
@@ -79,6 +78,9 @@
 //     is held, as UIDeviceOrientation numbers it (1 portrait, 2 upside down, 3 landscape with
 //     the top to the left, 4 to the right, 5 face up, 6 face down), sent when it changes.
 //     Ambient light: CIE X, Y, Z with Y in lux;
+//     Hinge (a foldable's, for an iPhone Duo's angle service): x is how far it is open, in
+//     degrees (0 shut, 180 flat), y the screen in use (1 the folded one, 2 the unfolded one,
+//     0 not said), sent when either changes whether iOS asked or not;
 //   a device motion sample, 48 bytes: u32 'IDDM', f32 attitude (a quaternion x, y, z, w, from
 //     a reference frame with z vertical to the device's axes), f32 rotation rate x, y, z
 //     (radians a second, without the gyro's bias), f32 user acceleration x, y, z (g, without
@@ -99,13 +101,6 @@
 //   display colour opt-in: u32 'IDCO', u32 enable (1: send 'IDCX', 0: omit), then zeros.
 // All little-endian. The process whose framebuffer or digitizer client comes first
 // (backboardd) serves the socket.
-//
-// A record neither end knows, from a newer peer: where its magic is a link's ('I', then
-// three of A-Z and 0-9: kernel/panel_reader.h's link_magic) it is passed over and the
-// connection stays, as 20 bytes from a client and as a 16-byte header from the server. So
-// a new record from a client is 20 bytes, and one from the server with bytes after its
-// header goes only to a client that asked for it. Bytes that are no record end the
-// connection.
 //
 // The speaker ends at a second socket: --audio-socket, and on TCP the port after the
 // panel's. The audio driver in the guest (guest/audio) writes what the audio server mixes
@@ -165,8 +160,9 @@ enum Sensor : int {
   kAmbientLight = 6,
   kCompassMotion = 7,
   kLocation = 8,
+  kHinge = 9,
 };
-inline constexpr int kSensors = 8;
+inline constexpr int kSensors = kHinge;
 
 inline constexpr unsigned kKeyboards = 8;
 inline constexpr unsigned kMice = 8;
@@ -285,6 +281,7 @@ struct Picture {
   uint32_t width, height;
   uint64_t bytes_per_row;
   bool rgba16f;
+  bool bgr10xr = false;  // 10-bit extended-range BGR in 32 bits (MTLPixelFormatBGR10_XR)
 };
 inline constexpr int kMaxFps = 60;
 // Nominal-deadline scanout pacer: advances `next_scan_us` by the full refresh period while
