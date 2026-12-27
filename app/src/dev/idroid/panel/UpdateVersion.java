@@ -17,6 +17,11 @@ final class UpdateVersion {
 
     private UpdateVersion() { }
 
+    // Updating replaces the whole APK, including the support for inactive guests.
+    static boolean officialChannel(String version) {
+        return version != null && !version.isEmpty() && !"0".equals(version) && !version.endsWith("-duo");
+    }
+
     /**
      * Versions compared by their numeric components without fixed-width integer overflow:
      * "0.10" after "0.9", "1.0" equal to "1", and components past Long.MAX_VALUE compare

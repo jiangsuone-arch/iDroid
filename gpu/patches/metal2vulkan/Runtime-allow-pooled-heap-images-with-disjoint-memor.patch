@@ -1,0 +1,191 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: iDroid local <idroid@localhost>
+Date: Sat, 26 Dec 2026 12:24:06 +0800
+Subject: [PATCH] Runtime: allow pooled heap images with disjoint memory types
+
+Adapt the placement in tiann/iDroid #2456 b29aa687 to #4513. Keep the noncoherent atom, dedicated and direct binding checks. Separate local runtime and AIR cache versions for the Duo series.
+
+Upstream-Status: Pending
+Signed-off-by: iDroid local <idroid@localhost>
+---
+ crates/metal2vulkan-runtime/README.md      |  7 +-
+ crates/metal2vulkan-runtime/src/texture.rs | 79 ++++++++++++++--------
+ crates/metal2vulkan/src/cache/mod.rs       |  4 +-
+ 3 files changed, 55 insertions(+), 35 deletions(-)
+
+diff --git a/crates/metal2vulkan-runtime/README.md b/crates/metal2vulkan-runtime/README.md
+index f854441220e3c9642fdf47520b0b5e0726650046..1e55b829ea3dc6cf4b957ba4147189e9c7098107 100644
+--- a/crates/metal2vulkan-runtime/README.md
++++ b/crates/metal2vulkan-runtime/README.md
+@@ -3065,10 +3065,9 @@ that may reach one through a handle (`Metrics::two_plane_contents`,
+   alignment raised to its `nonCoherentAtomSize` too, so no two resources placed by the answers
+   share a line of memory the CPU and the GPU may write at once (Known gaps of memory blocks). The
+   answers differ by device, so the consumer places by this device's, and are the same for every
+-  storage mode. An image the device requires an allocation of its own for, or whose memory types
+-  leave out the heap's (`VkMemoryRequirements::memoryTypeBits`), is `Gap::HeapTexture`: at the
+-  size query, the Private type; at placement in a pooled Shared heap whose type is excluded,
+-  the Private type as well, using the separate image below.
++  storage mode. An image requiring a dedicated allocation still returns `Gap::HeapTexture`.
++  When an image excludes the memory type of a pooled Private or Shared block, it
++  occupies its checked range but uses separate storage as described below.
+   `Device::new_heap_texture(descriptor, index, heap, offset)` binds the texture's image at that
+   offset in the heap, where the consumer's own placement put it: no allocation and no texture
+   block, the bytes those the memory holds, as Metal does not zero heap textures. In a Shared
+diff --git a/crates/metal2vulkan-runtime/src/texture.rs b/crates/metal2vulkan-runtime/src/texture.rs
+index 1e0f799dc3b799ab7c7b94e31e38b9bd534b2534..e8beda3db82a8b3f6718e6ca23851df7b0ad166b 100644
+--- a/crates/metal2vulkan-runtime/src/texture.rs
++++ b/crates/metal2vulkan-runtime/src/texture.rs
+@@ -2296,8 +2296,8 @@ impl Device {
+     /// crate's README, the known gaps of memory blocks).
+     ///
+     /// The answer is the same for every storage mode. On a device with unified memory
+-    /// ([`Device::has_unified_memory`]), a texture whose image does not take the Shared memory type
+-    /// is sized here and placed as an image of its own in a pooled Shared heap. Such an
++    /// ([`Device::has_unified_memory`]), a texture whose image excludes the pooled heap's memory type
++    /// is sized here and placed as an image of its own in that heap. Such an
+     /// image still takes its place in the heap by these answers
+     /// ([`Device::new_heap_texture`]).
+     ///
+@@ -2308,8 +2308,7 @@ impl Device {
+     ///
+     /// Err: as [`Device::new_texture`], but for the index and allocation errors, and, for a
+     /// texture buffer, as [`Buffer::new_texture`], but for the index and the buffer's layout;
+-    /// [`Gap::HeapTexture`] for an image the device requires an allocation of its own for, or
+-    /// that does not take the Private memory type.
++    /// [`Gap::HeapTexture`] for an image requiring a dedicated allocation.
+     pub fn heap_texture_size_and_align(
+         &self,
+         descriptor: &TextureDescriptor,
+@@ -2318,8 +2317,7 @@ impl Device {
+             return self.heap_texels_fit(descriptor);
+         }
+         let (requirements, dedicated) = self.heap_image_requirements(descriptor)?;
+-        let private = MemoryClass::Private;
+-        heap_fit(self.core(), descriptor, private, &requirements, dedicated)
++        heap_layout(self.core(), descriptor, &requirements, dedicated)
+     }
+ 
+     /// The memory requirements of the device's image of `descriptor`, and whether the device
+@@ -2646,10 +2644,9 @@ impl Device {
+     /// holds the block.
+     ///
+     /// The heap's block is Private or Shared, as Metal's heap is: in either, the image is the
+-    /// device's optimal one. In a Private heap, and in a Shared heap on a device with unified
+-    /// memory whose image accepts the Shared type, it is bound in the block's memory.
+-    /// Without unified memory, or where the image excludes the pooled Shared type,
+-    /// a Shared heap's texture is an image of its own in device
++    /// device's optimal one. Where the image accepts the pooled block's memory type
++    /// it is bound there, except in a Shared heap without unified memory.
++    /// Otherwise the texture is an image of its own in device
+     /// memory, as [`Device::new_texture`] makes one, and its range in the heap is left unused:
+     /// it allocates, it aliases nothing in the heap, and its bytes are its own, not zeroed, as
+     /// Metal's heap textures are not; its place in the heap is checked as one in the heap's
+@@ -2755,27 +2752,21 @@ impl Device {
+             return Ok(Source::HeapOwn(block, heap));
+         }
+         let core = self.core();
+-        let shared = core.memory_type(MemoryClass::Shared);
+-        let private = MemoryClass::Private;
+-        // Unified memory need not mean a common memory type. Only query again
+-        // where the size query's Private type differs from the pooled Shared
+-        // block's. An imported allocation keeps its own binding rules below.
+-        if block.memory.class == MemoryClass::Shared
+-            && (!core.unified_memory()
+-                || (block.memory.own.is_none() && shared != core.memory_type(private)))
+-        {
+-            let (requirements, dedicated) = self.heap_image_requirements(descriptor)?;
+-            if !core.unified_memory() || requirements.memory_type_bits & (1 << shared) == 0 {
+-                let fit = heap_fit(core, descriptor, private, &requirements, dedicated)?;
+-                heap_place(heap, offset, fit, block.memory.base(), block.memory.len)?;
+-                return Ok(Source::HeapOwn(block, heap));
+-            }
+-        }
+-        if block.memory.own.is_some() {
++        let class = block.memory.class;
++        let separate = class == MemoryClass::Shared && !core.unified_memory();
++        if !separate && block.memory.own.is_some() {
+             return Err(Error::Unsupported(Gap::HeapTexture {
+                 pixel_format: descriptor.pixel_format,
+             }));
+         }
++        // A buffer's memory type may be excluded even by a Private heap image. Check
++        // the actual block type, including both planes, before choosing a binding.
++        let (requirements, dedicated) = self.heap_image_requirements(descriptor)?;
++        if separate || excludes_heap_type(requirements.memory_type_bits, core.memory_type(class)) {
++            let fit = heap_layout(core, descriptor, &requirements, dedicated)?;
++            heap_place(heap, offset, fit, block.memory.base(), block.memory.len)?;
++            return Ok(Source::HeapOwn(block, heap));
++        }
+         Ok(Source::Heap(block, heap, offset))
+     }
+ 
+@@ -7320,8 +7311,26 @@ fn heap_fit(
+     requirements: &vk::MemoryRequirements,
+     dedicated: bool,
+ ) -> Result<SizeAndAlign, Error> {
+-    let taken = 1 << core.memory_type(class);
+-    if dedicated || requirements.memory_type_bits & taken == 0 {
++    if excludes_heap_type(requirements.memory_type_bits, core.memory_type(class)) {
++        return Err(Error::Unsupported(Gap::HeapTexture {
++            pixel_format: d.pixel_format,
++        }));
++    }
++    heap_layout(core, d, requirements, dedicated)
++}
++
++fn excludes_heap_type(bits: u32, index: u32) -> bool {
++    bits & (1 << index) == 0
++}
++
++/// The same range and alignment apply to a separate image and a bound one.
++fn heap_layout(
++    core: &Core,
++    d: &TextureDescriptor,
++    requirements: &vk::MemoryRequirements,
++    dedicated: bool,
++) -> Result<SizeAndAlign, Error> {
++    if dedicated {
+         return Err(Error::Unsupported(Gap::HeapTexture {
+             pixel_format: d.pixel_format,
+         }));
+@@ -13353,6 +13362,18 @@ mod memoryless_transient_tests;
+ mod explicit_in_block_tests {
+     use super::*;
+ 
++    #[test]
++    fn heap_image_checks_the_selected_type() {
++        let images = (1 << 6) | (1 << 12);
++        for ty in [8, 14] {
++            assert!(excludes_heap_type(images, ty));
++        }
++        for ty in [6, 12] {
++            assert!(!excludes_heap_type(images, ty));
++        }
++        assert!(excludes_heap_type(images & (1 << 12), 6));
++    }
++
+     fn bind_in_block(
+         at: u64,
+         block_len: u64,
+diff --git a/crates/metal2vulkan/src/cache/mod.rs b/crates/metal2vulkan/src/cache/mod.rs
+index ea157c169faf6c3ea61ee4613ac9788d04843482..7a8102f3eec3041969a81cc0bee122c80fb2c6e1 100644
+--- a/crates/metal2vulkan/src/cache/mod.rs
++++ b/crates/metal2vulkan/src/cache/mod.rs
+@@ -60,7 +60,7 @@ mod tests;
+ /// unchanged version, and its bless records the version. Independent of the crate's version and of
+ /// [`ARTIFACT_FORMAT_VERSION`]. The commit that bumps it says what changed; this comment keeps no
+ /// history.
+-pub const SEMANTICS_VERSION: u32 = 2532;
++pub const SEMANTICS_VERSION: u32 = 12532;
+ 
+ /// The byte-layout version of encoded artifacts (`CompiledFunction::to_bytes` and the
+ /// [`PipelineArtifact`] encodings). Every encoded artifact carries it, and a decode under another
+@@ -93,7 +93,7 @@ pub const ARTIFACT_FORMAT_VERSION: u32 = 648;
+ /// changes no behaviour, and then updates that hash alone with the commit saying why, or changes
+ /// behaviour and also bumps this version. The commit that bumps it says what changed; this comment
+ /// keeps no history.
+-pub const RUNTIME_VERSION: u32 = 2717;
++pub const RUNTIME_VERSION: u32 = 12717;
+ 
+ /// Writes a digest as lowercase hex.
+ pub(crate) fn write_hex(f: &mut fmt::Formatter<'_>, name: &str, hash: &Hash256) -> fmt::Result {

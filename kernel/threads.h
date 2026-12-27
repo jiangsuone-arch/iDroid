@@ -8,6 +8,7 @@
 #include <ucontext.h>
 
 #include "qos_nice.h"
+#include "duo_qos.h"
 #include "trap.h"
 
 namespace idroid::threads {
@@ -58,6 +59,7 @@ void registered();
 // utility +2, background/maintenance/+BG +6. Host display, touch, and audio stay strictly ahead at -8.
 extern bool g_qos_nice;
 void qos_nice_init();
+void set_exec_role(duo_qos::Role role);
 void qos_nice_reset_self(uint32_t initial_qos = 0);
 void qos_nice_apply(uint32_t qos);
 void qos_nice_background(bool background);

@@ -251,12 +251,17 @@ final class Gpu {
                     Collections.addAll(cmd, "--mode", geom[0] + "x" + geom[1]);
                 } else if (drawn != null) {
                     Collections.addAll(cmd, "--mode", drawn.mode());
+                } else if (device == Device.DUO) {
+                    Collections.addAll(cmd, "--mode", DuoDisplay.hostMode(c));
                 } else if (device != Device.WATCH) {
                     int[] panel = panel(home);
                     if (panel != null)
                         Collections.addAll(cmd, "--mode", panel[0] + "x" + panel[1]);
                 }
-                if (a.probe != Probe.SERVICES) Collections.addAll(cmd, "--display", libs + "/libidroidrelay.so");
+                // Duo has one host window. In direct mode reserve it for exact inner
+                // frames. The kernel routes folded and composed pictures over the link.
+                if (a.probe != Probe.SERVICES && (device != Device.DUO || DuoDisplay.direct(c)))
+                    Collections.addAll(cmd, "--display", libs + "/libidroidrelay.so");
                 String socket = newSocket(false);
                 cmd.add(socket);
                 long from = log.length();
